@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Student Performance Predictor</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; max-width: 760px; margin: 32px auto; padding: 0 16px; }
+    .card { border: 1px solid #e5e7eb; border-radius: 12px; padding: 18px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    label { font-size: 14px; color: #111827; display: block; margin-bottom: 6px; }
+    input[type="number"], select { width: 100%; padding: 10px; border: 1px solid #d1d5db; border-radius: 10px; }
+    .row { margin-bottom: 12px; }
+    button { padding: 10px 14px; border: 0; border-radius: 10px; background: #111827; color: white; cursor: pointer; }
+    .muted { color: #6b7280; font-size: 13px; }
+    .error { margin-top: 12px; padding: 10px; border-radius: 10px; background: #fee2e2; color: #991b1b; }
+    .result { margin-top: 12px; padding: 10px; border-radius: 10px; background: #ecfeff; color: #155e75; }
+    @media (max-width: 640px) { .grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <h1>Student Performance Predictor</h1>
+  <p class="muted">Fill in the inputs and click Predict.</p>
+
+  <div class="card">
+    <form id="predict-form" method="post">
+      {% csrf_token %}
+
+      <div class="grid">
+        <div class="row">
+          <label for="hours_studied">Hours studied</label>
+          <input id="hours_studied" name="hours_studied" type="number" min="0" step="1" required value="{{ form.hours_studied|default:'' }}" />
+        </div>
+
+        <div class="row">
+          <label for="previous_scores">Previous scores</label>
+          <input id="previous_scores" name="previous_scores" type="number" min="0" max="100" step="1" required value="{{ form.previous_scores|default:'' }}" />
+        </div>
+
+        <div class="row">
+          <label for="extracurricular">Extracurricular</label>
+          <select id="extracurricular" name="extracurricular" required>
+            <option value="true" {% if form.extracurricular == 'true' %}selected{% endif %}>Yes</option>
+            <option value="false" {% if form.extracurricular == 'false' %}selected{% endif %}>No</option>
+          </select>
+        </div>
+
+        <div class="row">
+          <label for="sleep_hours">Sleep hours</label>
+          <input id="sleep_hours" name="sleep_hours" type="number" min="0" step="1" required value="{{ form.sleep_hours|default:'' }}" />
+        </div>
+
+        <div class="row">
+          <label for="sample_papers">Sample papers practiced</label>
+          <input id="sample_papers" name="sample_papers" type="number" min="0" step="1" required value="{{ form.sample_papers|default:'' }}" />
+        </div>
+      </div>
+
+      <div style="margin-top: 12px;">
+        <button type="submit">Predict</button>
+      </div>
+    </form>
+
+    {% if error %}
+      <div class="error">{{ error }}</div>
+    {% endif %}
+
+    {% if predicted_performance_index %}
+      <div class="result">
+        Predicted Performance Index: <strong>{{ predicted_performance_index }}</strong>
+      </div>
+    {% endif %}
+  </div>
+
+  <script>
+    function getCookie(name) {
+      const value = `; ${document.cookie}`;
+      const parts = value.split(`; ${name}=`);
+      if (parts.length === 2) return parts.pop().split(';').shift();
+      return null;
+    }
+
+    const form = document.getElementById('predict-form');
+    const resultBox = document.querySelector('.result');
+    const errorBox = document.querySelector('.error');
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+
+      if (resultBox) resultBox.remove();
+      if (errorBox) errorBox.remove();
+
+      const payload = {
+        hours_studied: Number(document.getElementById('hours_studied').value),
+        previous_scores: Number(document.getElementById('previous_scores').value),
+        extracurricular: document.getElementById('extracurricular').value === 'true',
+        sleep_hours: Number(document.getElementById('sleep_hours').value),
+        sample_papers: Number(document.getElementById('sample_papers').value),
+      };
+
+      try {
+        const res = await fetch('/api/predict/', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRFToken': getCookie('csrftoken'),
+          },
+          body: JSON.stringify(payload),
+        });
+
+        const data = await res.json().catch(() => ({}));
+
+        if (!res.ok) {
+          const msg = data.error || `Request failed (${res.status})`;
+          const fieldErrors = data.field_errors || {};
+          const missing = data.missing_fields || [];
+          const constraints = data.constraints || {};
+          const div = document.createElement('div');
+          div.className = 'error';
+          let extra = '';
+          if (missing.length) extra += ` Missing: ${missing.join(', ')}.`;
+          const keys = Object.keys(fieldErrors);
+          if (keys.length) {
+            extra += ' ' + keys.map(k => `${k}: ${fieldErrors[k]}`).join(' | ');
+          }
+
+          const guideKeys = Array.from(new Set([...missing, ...Object.keys(fieldErrors)]));
+          const guides = guideKeys
+            .map((k) => {
+              const c = constraints[k];
+              if (!c) return null;
+              if (c.guide) return `${k}: ${c.guide}`;
+              if (c.min !== undefined && c.max !== undefined) return `${k}: ${c.min}–${c.max}`;
+              return null;
+            })
+            .filter(Boolean);
+          const guideText = guides.length ? (' Allowed: ' + guides.join(' | ')) : '';
+
+          div.textContent = msg + extra + guideText;
+          document.querySelector('.card').appendChild(div);
+          return;
+        }
+
+        const div = document.createElement('div');
+        div.className = 'result';
+        const advice = Array.isArray(data.advice) ? data.advice : [];
+        const adviceHtml = advice.length
+          ? `<div style="margin-top:10px;"><strong>Advice</strong><ul>${advice.map(a => `<li>${a}</li>`).join('')}</ul></div>`
+          : '';
+        div.innerHTML = `Predicted Performance Index: <strong>${data.predicted_performance_index}</strong>${adviceHtml}`;
+        document.querySelector('.card').appendChild(div);
+      } catch (err) {
+        const div = document.createElement('div');
+        div.className = 'error';
+        div.textContent = String(err);
+        document.querySelector('.card').appendChild(div);
+      }
+    });
+  </script>
+</body>
+</html>
